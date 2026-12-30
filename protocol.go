@@ -48,7 +48,7 @@ var (
 //
 // When neither Policy nor ConnPolicy is set, DefaultPolicy applies: REQUIRE,
 // so connections that do not open with a PROXY header fail their first
-// Read/Write with ErrNoProxyProtocol. Headers are still honored from ANY peer
+// Read with ErrNoProxyProtocol. Headers are still honored from ANY peer
 // under REQUIRE; a listener reachable by untrusted clients should set a
 // trusted-source policy (e.g. TrustProxyHeaderFrom or TrustProxyHeaderFromRanges).
 //
@@ -301,12 +301,11 @@ func (p *Conn) Read(b []byte) (int, error) {
 	return p.conn.Read(b)
 }
 
-// Write wraps original conn.Write.
+// Write wraps original conn.Write. It does not wait for the proxy protocol
+// header: where the server speaks first, as in SMTP, a client without a header
+// waits for the greeting before it sends anything. A missing or refused header
+// is reported by Read only.
 func (p *Conn) Write(b []byte) (int, error) {
-	// Ensure header processing has completed before writing.
-	if err := p.ensureHeaderProcessed(); err != nil {
-		return 0, err
-	}
 	return p.conn.Write(b)
 }
 
@@ -505,12 +504,9 @@ func (p *Conn) ensureHeaderProcessed() error {
 	return nil
 }
 
-// ReadFrom implements the io.ReaderFrom ReadFrom method.
+// ReadFrom implements the io.ReaderFrom ReadFrom method. Like Write, it does
+// not wait for the proxy protocol header.
 func (p *Conn) ReadFrom(r io.Reader) (int64, error) {
-	// Ensure header processing has completed before reading/writing.
-	if err := p.ensureHeaderProcessed(); err != nil {
-		return 0, err
-	}
 	if rf, ok := p.conn.(io.ReaderFrom); ok {
 		return rf.ReadFrom(r)
 	}

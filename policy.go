@@ -73,7 +73,7 @@ const (
 //
 // It defaults to REQUIRE, per the spec's mandate that a receiver "MUST not try
 // to guess whether the protocol header is present or not": a connection that
-// does not open with a PROXY header fails its first Read/Write with
+// does not open with a PROXY header fails its first Read with
 // ErrNoProxyProtocol. Note REQUIRE alone still honors headers from any peer;
 // restricting who may send one needs a policy such as TrustProxyHeaderFrom or
 // TrustProxyHeaderFromRanges. (The deprecated *WhiteListPolicy helpers are
