@@ -46,11 +46,11 @@ var (
 // is set, a default of 10s will be used. This can be disabled by setting the
 // timeout to < 0.
 //
-// When neither Policy nor ConnPolicy is set, DefaultPolicy applies: REQUIRE,
-// so connections that do not open with a PROXY header fail their first
-// Read/Write with ErrNoProxyProtocol. Headers are still honored from ANY peer
-// under REQUIRE; a listener reachable by untrusted clients should set a
-// trusted-source policy (e.g. TrustProxyHeaderFrom or TrustProxyHeaderFromRanges).
+// When neither Policy nor ConnPolicy is set, DefaultPolicy applies: USE, so
+// connections that do not open with a PROXY header are served as direct
+// connections. Headers are honored from ANY peer under USE; a listener
+// reachable by untrusted clients should set a trusted-source policy (e.g.
+// TrustProxyHeaderFrom or TrustProxyHeaderFromRanges).
 //
 // Listener is stream-oriented (TCP, Unix stream): the header is read once at
 // the start of the byte stream. It cannot implement the PROXY protocol over
@@ -227,8 +227,8 @@ func (p *Listener) Addr() net.Addr {
 // Conn is stream-oriented; see the note on Listener about the PROXY protocol
 // over UDP datagrams.
 //
-// By default the returned Conn applies DefaultPolicy (REQUIRE, so the peer
-// must open with a PROXY header; override with the WithPolicy option) and
+// By default the returned Conn applies DefaultPolicy (USE, so the PROXY header
+// is optional; override with the WithPolicy option) and
 // DefaultReadHeaderTimeout (10s) while detecting the PROXY protocol header, so
 // a client that connects but never sends data cannot make header detection
 // block forever.
@@ -237,7 +237,7 @@ func (p *Listener) Addr() net.Addr {
 // under a non-REQUIRE policy, when no header is present Read falls through to
 // a normal read of the underlying connection, which can still block on a
 // silent client (pinning a goroutine and file descriptor). For an end-to-end
-// bound, set a read deadline on the connection, or keep the REQUIRE policy,
+// bound, set a read deadline on the connection, or use the REQUIRE policy,
 // which makes the first Read fail when no header arrives within the timeout.
 //
 // Override the timeout with the SetReadHeaderTimeout option; pass
