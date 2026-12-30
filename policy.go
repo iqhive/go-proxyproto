@@ -83,7 +83,7 @@ const (
 //	proxyproto.DefaultPolicy = proxyproto.REQUIRE
 //
 // A connection that does not open with a PROXY header then fails its first
-// Read/Write with ErrNoProxyProtocol.
+// Read with ErrNoProxyProtocol.
 //
 // Like DefaultReadHeaderTimeout, this is a package-level variable to keep it
 // easy to override. Set it at program init; it must not be modified

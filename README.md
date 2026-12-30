@@ -91,7 +91,7 @@ Important stream defaults and policies:
   process-wide with `proxyproto.DefaultPolicy = proxyproto.REQUIRE`, per
   connection with `WithPolicy(REQUIRE)`, or per listener with a policy
   returning `REQUIRE`. A connection that does not open with a PROXY header then
-  fails its first I/O with `ErrNoProxyProtocol`.
+  fails its first read with `ErrNoProxyProtocol`.
 - `USE` and `REQUIRE` both honor headers from any peer. Without a
   trusted-source policy, use them only when the listener is reachable
   exclusively by trusted peers, such as a private network segment.
@@ -164,6 +164,8 @@ orderings.
 AWS Network Load Balancer (NLB) does not send the PROXY v2 header until the
 client sends payload: the target group attribute
 `proxy_protocol_v2.client_to_server.header_placement` defaults to
-`on_first_ack_with_payload`. Server-first protocols such as SMTP, FTP, and SSH
-fail in that mode; contact AWS support to change the attribute to
-`on_first_ack` so the header arrives before the backend speaks.
+`on_first_ack_with_payload`. In that mode, server-first protocols such as SMTP,
+FTP, and SSH fail if the backend asks for the client address before it speaks:
+`RemoteAddr`, `LocalAddr`, and `ProxyHeader` wait for the header, `Write` does
+not. Contact AWS support to change the attribute to `on_first_ack` so the
+header arrives before the backend speaks.

@@ -2600,35 +2600,118 @@ qyUBnu3X9ps8ZfjLZO7BAkEAlT4R5Yl6cGhaJQYZHOde3JEMhNRcVFMO8dJDaFeo
 f9Oeos0UUothgiDktdQHxdNEwLjQf7lJJBzV+5OtwswCWA==
 -----END RSA PRIVATE KEY-----`)
 
-// TestConnWritePathsSurfaceHeaderError pins that Write, ReadFrom and WriteTo
-// surface a header-processing failure the same way Read does: the REQUIRE
-// policy with no header on the wire must fail every I/O entry point.
-func TestConnWritePathsSurfaceHeaderError(t *testing.T) {
-	newFailingConn := func(t *testing.T) *Conn {
+// TestConnWriteToSurfacesHeaderError pins that WriteTo, which reads from the
+// connection, surfaces a header-processing failure the same way Read does.
+func TestConnWriteToSurfacesHeaderError(t *testing.T) {
+	conn, peer := net.Pipe()
+	t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
+	// Non-PROXY bytes on the wire: header detection finds no signature, which
+	// the REQUIRE policy refuses.
+	go func() { _, _ = peer.Write([]byte("GET / HTTP/1.1\r\n")) }()
+
+	c := NewConn(conn, WithPolicy(REQUIRE))
+	if _, err := c.WriteTo(io.Discard); !errors.Is(err, ErrNoProxyProtocol) {
+		t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
+	}
+}
+
+// testGreeting is what a server that speaks first sends in tests.
+const testGreeting = "220 ready\r\n"
+
+// expectGreeting fails the test unless testGreeting arrives at a peer that has
+// sent nothing yet. A write that waited for the header would send it after
+// DefaultReadHeaderTimeout at the earliest.
+func expectGreeting(t *testing.T, peer net.Conn) {
+	t.Helper()
+	_ = peer.SetReadDeadline(time.Now().Add(DefaultReadHeaderTimeout / 2))
+	got := make([]byte, len(testGreeting))
+	if _, err := io.ReadFull(peer, got); err != nil {
+		t.Fatalf("no greeting before the header: %v", err)
+	}
+	if string(got) != testGreeting {
+		t.Fatalf("expected greeting %q, got %q", testGreeting, got)
+	}
+}
+
+// TestWritesDoNotWaitForHeader pins that a server can speak first, as it does
+// in SMTP, FTP and SSH, whatever the policy. A client without a header waits
+// for the greeting before it sends anything, and some proxies send the header
+// only along with the first bytes of the client.
+func TestWritesDoNotWaitForHeader(t *testing.T) {
+	writes := []struct {
+		name  string
+		write func(*Conn) error
+	}{
+		{"Write", func(c *Conn) error {
+			_, err := c.Write([]byte(testGreeting))
+			return err
+		}},
+		{"ReadFrom", func(c *Conn) error {
+			_, err := c.ReadFrom(strings.NewReader(testGreeting))
+			return err
+		}},
+	}
+	policies := []struct {
+		name   string
+		policy Policy
+	}{
+		{"USE", USE},
+		{"IGNORE", IGNORE},
+		{"REJECT", REJECT},
+		{"REQUIRE", REQUIRE},
+		{"SKIP", SKIP},
+	}
+	for _, w := range writes {
+		for _, p := range policies {
+			t.Run(w.name+" under "+p.name, func(t *testing.T) {
+				t.Parallel()
+				conn, peer := net.Pipe()
+				t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
+
+				c := NewConn(conn, WithPolicy(p.policy))
+				written := make(chan error, 1)
+				go func() { written <- w.write(c) }()
+
+				expectGreeting(t, peer)
+				if err := <-written; err != nil {
+					t.Fatalf("write failed: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestHeaderIsProcessedAfterFirstWrite pins that speaking first does not
+// weaken the policy: a header that arrives after the greeting still names the
+// client, and without one REQUIRE still refuses the connection.
+func TestHeaderIsProcessedAfterFirstWrite(t *testing.T) {
+	greet := func(t *testing.T) (*Conn, net.Conn) {
 		t.Helper()
 		conn, peer := net.Pipe()
 		t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
-		// Non-PROXY bytes on the wire: header detection finds no signature and
-		// the REQUIRE policy must fail every I/O entry point.
-		go func() { _, _ = peer.Write([]byte("GET / HTTP/1.1\r\n")) }()
-		return NewConn(conn, WithPolicy(REQUIRE))
+		c := NewConn(conn, WithPolicy(REQUIRE))
+		go func() { _, _ = c.Write([]byte(testGreeting)) }()
+		expectGreeting(t, peer)
+		return c, peer
 	}
 
-	t.Run("Write", func(t *testing.T) {
-		c := newFailingConn(t)
-		if _, err := c.Write([]byte("hello")); !errors.Is(err, ErrNoProxyProtocol) {
-			t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
+	t.Run("header", func(t *testing.T) {
+		c, peer := greet(t)
+		go func() { _, _ = peer.Write([]byte("PROXY TCP4 1.2.3.4 5.6.7.8 80 443\r\nEHLO")) }()
+
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "EHLO" {
+			t.Fatalf("expected the payload after the header, got (%q, %v)", buf, err)
+		}
+		if got := c.RemoteAddr().String(); got != "1.2.3.4:80" {
+			t.Fatalf("expected the address from the header, got %s", got)
 		}
 	})
-	t.Run("ReadFrom", func(t *testing.T) {
-		c := newFailingConn(t)
-		if _, err := c.ReadFrom(strings.NewReader("hello")); !errors.Is(err, ErrNoProxyProtocol) {
-			t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
-		}
-	})
-	t.Run("WriteTo", func(t *testing.T) {
-		c := newFailingConn(t)
-		if _, err := c.WriteTo(io.Discard); !errors.Is(err, ErrNoProxyProtocol) {
+	t.Run("no header", func(t *testing.T) {
+		c, peer := greet(t)
+		go func() { _, _ = peer.Write([]byte("EHLO example.com\r\n")) }()
+
+		if _, err := c.Read(make([]byte, 4)); !errors.Is(err, ErrNoProxyProtocol) {
 			t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
 		}
 	})
