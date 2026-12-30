@@ -58,8 +58,8 @@ See [`examples/client`](examples/client) for a complete TCP client.
 ```go
 proxyListener := &proxyproto.Listener{Listener: ln}
 conn, err := proxyListener.Accept()
-// Connections must open with a PROXY header (the default policy is REQUIRE);
-// conn.RemoteAddr() then reports the client address from that header.
+// The PROXY header is optional (the default policy is USE); if there is one,
+// conn.RemoteAddr() reports the client address from that header.
 ```
 
 See [`examples/server`](examples/server) for a complete TCP server. For HTTP/1
@@ -71,7 +71,7 @@ remains available for compatibility with `golang.org/x/net/http2.Server`, and is
 deprecated.
 
 > [!WARNING]
-> The zero-value configuration requires the PROXY header but still honors it
+> The zero-value configuration does not require the PROXY header and honors it
 > from any peer. It is not safe for listeners reachable by untrusted clients
 > without a trusted-source policy. See [Security](#security).
 
@@ -85,16 +85,16 @@ requires access filtering so only trusted proxies can use the protocol.
 Important stream defaults and policies:
 
 - With no policy configured, `Listener` and `NewConn` use
-  `proxyproto.DefaultPolicy`, which is `REQUIRE`. A connection that does not
-  open with a PROXY header fails its first I/O with `ErrNoProxyProtocol`, so
-  header presence is never guessed.
-- `REQUIRE` still honors headers from any peer. Use it only when the listener
-  is reachable exclusively by trusted proxies, such as a private network
-  segment behind your load balancer.
-- Deployments that need historical optional-header behavior can restore it
-  process-wide with `proxyproto.DefaultPolicy = proxyproto.USE`, per
-  connection with `WithPolicy(USE)`, or per listener with a policy returning
-  `USE`.
+  `proxyproto.DefaultPolicy`, which is `USE`. A connection that does not open
+  with a PROXY header is served as a direct connection.
+- Deployments that must never guess whether a header is present can require one
+  process-wide with `proxyproto.DefaultPolicy = proxyproto.REQUIRE`, per
+  connection with `WithPolicy(REQUIRE)`, or per listener with a policy
+  returning `REQUIRE`. A connection that does not open with a PROXY header then
+  fails its first I/O with `ErrNoProxyProtocol`.
+- `USE` and `REQUIRE` both honor headers from any peer. Without a
+  trusted-source policy, use them only when the listener is reachable
+  exclusively by trusted peers, such as a private network segment.
 - For exposed listeners, restrict the senders with `TrustProxyHeaderFrom` or
   `TrustProxyHeaderFromRanges`. Trusted peers must send a header; untrusted
   peers are dropped by `Accept`. For example:

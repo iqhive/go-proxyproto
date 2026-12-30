@@ -166,8 +166,7 @@ func expectClientOK(t *testing.T, ch <-chan error) {
 func TestPassthrough(t *testing.T) {
 	l := newLocalListener(t)
 
-	// Header-optional pass-through is opt-in since DefaultPolicy became
-	// REQUIRE; this test pins the explicit USE mode.
+	// This test pins the explicit USE mode.
 	pl := &Listener{Listener: l, ConnPolicy: usePolicy}
 
 	cliResult := runClient(t, clientConfig{
@@ -2766,47 +2765,12 @@ func TestReadHeaderDeadlineSetError(t *testing.T) {
 // historical pass-through behavior.
 func usePolicy(ConnPolicyOptions) (Policy, error) { return USE, nil }
 
-// TestDefaultPolicyRequiresHeader pins the spec-conformant default (the
-// receiver "MUST not try to guess whether the protocol header is present or
-// not"): with nothing configured, a connection that does not open with a
-// PROXY header fails its first Read with ErrNoProxyProtocol, for NewConn and
-// Listener alike. Setting DefaultPolicy = USE restores the historical
-// optional-header behavior.
-func TestDefaultPolicyRequiresHeader(t *testing.T) {
-	t.Run("NewConn requires a header", func(t *testing.T) {
-		conn, peer := net.Pipe()
-		t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
-		go func() { _, _ = peer.Write([]byte("GET / HTTP/1.1\r\n")) }()
-
-		if _, err := NewConn(conn).Read(make([]byte, 1)); !errors.Is(err, ErrNoProxyProtocol) {
-			t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
-		}
-	})
-
-	t.Run("Listener requires a header", func(t *testing.T) {
-		pl := &Listener{Listener: newLocalListener(t)}
-		go func() {
-			conn, err := net.Dial("tcp", pl.Addr().String())
-			if err != nil {
-				return
-			}
-			_, _ = conn.Write([]byte("GET / HTTP/1.1\r\n"))
-		}()
-
-		conn, err := pl.Accept()
-		if err != nil {
-			t.Fatalf("accept failed: %v", err)
-		}
-		closeOnCleanup(t, "connection", conn)
-		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, ErrNoProxyProtocol) {
-			t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
-		}
-	})
-
-	t.Run("DefaultPolicy USE restores pass-through", func(t *testing.T) {
-		DefaultPolicy = USE
-		defer func() { DefaultPolicy = REQUIRE }()
-
+// TestDefaultPolicyMakesHeaderOptional pins the default: with nothing
+// configured, a connection that does not open with a PROXY header is served as
+// a direct connection, for NewConn and Listener alike. Setting DefaultPolicy =
+// REQUIRE demands a header from every connection.
+func TestDefaultPolicyMakesHeaderOptional(t *testing.T) {
+	t.Run("NewConn passes through", func(t *testing.T) {
 		conn, peer := net.Pipe()
 		t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
 		go func() { _, _ = peer.Write([]byte("x")) }()
@@ -2814,6 +2778,36 @@ func TestDefaultPolicyRequiresHeader(t *testing.T) {
 		buf := make([]byte, 1)
 		if _, err := NewConn(conn).Read(buf); err != nil || buf[0] != 'x' {
 			t.Fatalf("expected raw pass-through, got (%q, %v)", buf, err)
+		}
+	})
+
+	t.Run("Listener passes through", func(t *testing.T) {
+		pl := &Listener{Listener: newLocalListener(t)}
+		cliResult := runClient(t, clientConfig{addr: pl.Addr().String()})
+
+		conn, err := pl.Accept()
+		if err != nil {
+			t.Fatalf("accept failed: %v", err)
+		}
+		closeOnCleanup(t, "connection", conn)
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(conn, buf); err != nil || !bytes.Equal(buf, []byte("ping")) {
+			t.Fatalf("expected raw pass-through, got (%q, %v)", buf, err)
+		}
+		expectClientOK(t, cliResult)
+	})
+
+	t.Run("DefaultPolicy REQUIRE demands a header", func(t *testing.T) {
+		orig := DefaultPolicy
+		DefaultPolicy = REQUIRE
+		defer func() { DefaultPolicy = orig }()
+
+		conn, peer := net.Pipe()
+		t.Cleanup(func() { _ = conn.Close(); _ = peer.Close() })
+		go func() { _, _ = peer.Write([]byte("GET / HTTP/1.1\r\n")) }()
+
+		if _, err := NewConn(conn).Read(make([]byte, 1)); !errors.Is(err, ErrNoProxyProtocol) {
+			t.Fatalf("expected ErrNoProxyProtocol, got %v", err)
 		}
 	})
 }

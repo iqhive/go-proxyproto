@@ -71,25 +71,24 @@ const (
 // NewConn when no WithPolicy option is given, and by Listener.Accept when
 // neither Policy nor ConnPolicy is set.
 //
-// It defaults to REQUIRE, per the spec's mandate that a receiver "MUST not try
-// to guess whether the protocol header is present or not": a connection that
-// does not open with a PROXY header fails its first Read/Write with
-// ErrNoProxyProtocol. Note REQUIRE alone still honors headers from any peer;
-// restricting who may send one needs a policy such as TrustProxyHeaderFrom or
-// TrustProxyHeaderFromRanges. (The deprecated *WhiteListPolicy helpers are
-// NOT equivalent: they return USE for allowed peers, which replaces this
-// default and makes the header optional again — that is why they were
-// deprecated in favor of the explicit PolicyFromRanges.)
+// It defaults to USE, so that one listener can serve both proxied and direct
+// clients: a connection that does not open with a PROXY header is served as a
+// direct connection. Note USE honors headers from any peer; restricting who may
+// send one needs a policy such as TrustProxyHeaderFrom or
+// TrustProxyHeaderFromRanges.
 //
-// Deployments that relied on the historical optional-header behavior can
-// restore it process-wide with:
+// The spec mandates that a receiver "MUST not try to guess whether the protocol
+// header is present or not". To follow it, require a header process-wide with:
 //
-//	proxyproto.DefaultPolicy = proxyproto.USE
+//	proxyproto.DefaultPolicy = proxyproto.REQUIRE
+//
+// A connection that does not open with a PROXY header then fails its first
+// Read/Write with ErrNoProxyProtocol.
 //
 // Like DefaultReadHeaderTimeout, this is a package-level variable to keep it
 // easy to override. Set it at program init; it must not be modified
 // concurrently with accepting connections.
-var DefaultPolicy = REQUIRE
+var DefaultPolicy = USE
 
 // ConnSkipProxyHeaderForCIDR returns a ConnPolicyFunc which can be used to accept
 // a connection from a skipHeaderCIDR without requiring a PROXY header, e.g.
@@ -140,9 +139,8 @@ func WithPolicy(p Policy) func(*Conn) {
 // is invalid it will return an error instead of a ConnPolicyFunc.
 //
 // Deprecated: the name hides that the header stays optional (USE) for allowed
-// peers, overriding the REQUIRE default. Use the equivalent, explicit
-// PolicyFromRanges(allowed, USE, IGNORE), or TrustProxyHeaderFromRanges for
-// the spec-strict header-mandatory posture.
+// peers. Use the equivalent, explicit PolicyFromRanges(allowed, USE, IGNORE),
+// or TrustProxyHeaderFromRanges for the spec-strict header-mandatory posture.
 func ConnLaxWhiteListPolicy(allowed []string) (ConnPolicyFunc, error) {
 	return PolicyFromRanges(allowed, USE, IGNORE)
 }
@@ -201,10 +199,9 @@ func MustLaxWhiteListPolicy(allowed []string) PolicyFunc {
 // ranges is invalid it will return an error instead of a ConnPolicyFunc.
 //
 // Deprecated: "strict" only refers to refusing headers from unlisted peers;
-// the header stays optional (USE) for allowed peers, overriding the REQUIRE
-// default. Use the equivalent, explicit PolicyFromRanges(allowed, USE,
-// REJECT), or TrustProxyHeaderFromRanges for the spec-strict header-mandatory
-// posture.
+// the header stays optional (USE) for allowed peers. Use the equivalent,
+// explicit PolicyFromRanges(allowed, USE, REJECT), or
+// TrustProxyHeaderFromRanges for the spec-strict header-mandatory posture.
 func ConnStrictWhiteListPolicy(allowed []string) (ConnPolicyFunc, error) {
 	return PolicyFromRanges(allowed, USE, REJECT)
 }

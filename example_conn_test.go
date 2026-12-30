@@ -19,11 +19,10 @@ func ExampleNewConn_default() {
 		_ = clientConn.Close()
 	}()
 
-	// By default a connection must open with a PROXY header (DefaultPolicy is
-	// REQUIRE): a headerless connection fails its first Read with
-	// ErrNoProxyProtocol. Detection is bounded by DefaultReadHeaderTimeout, so
-	// a silent client cannot block it forever. RemoteAddr then reports the
-	// client address carried by the header.
+	// By default the PROXY header is optional (DefaultPolicy is USE). Detection
+	// is bounded by DefaultReadHeaderTimeout, so a silent client cannot block it
+	// forever. RemoteAddr reports the client address carried by the header, if
+	// there is one.
 	conn := proxyproto.NewConn(serverConn)
 	buf := make([]byte, 1)
 	if _, err := conn.Read(buf); err != nil {

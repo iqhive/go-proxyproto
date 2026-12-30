@@ -13,8 +13,8 @@ const proxyV1Line = "PROXY TCP4 192.168.1.1 192.168.1.2 12345 443\r\n"
 
 func ExampleListener_default() {
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	// By default every connection must open with a PROXY header (DefaultPolicy
-	// is REQUIRE); RemoteAddr then reports the address the header carries.
+	// By default the PROXY header is optional (DefaultPolicy is USE); RemoteAddr
+	// reports the address the header carries, if there is one.
 	pl := &proxyproto.Listener{Listener: l}
 	defer func() { _ = pl.Close() }()
 
